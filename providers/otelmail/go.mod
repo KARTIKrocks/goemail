@@ -3,7 +3,7 @@ module github.com/KARTIKrocks/goemail/providers/otelmail
 go 1.27
 
 require (
-	github.com/KARTIKrocks/goemail v0.4.1
+	github.com/KARTIKrocks/goemail v0.5.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0

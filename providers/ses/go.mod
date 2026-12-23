@@ -3,7 +3,7 @@ module github.com/KARTIKrocks/goemail/providers/ses
 go 1.27
 
 require (
-	github.com/KARTIKrocks/goemail v0.4.1
+	github.com/KARTIKrocks/goemail v0.5.0
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.34.2
 	github.com/aws/aws-sdk-go-v2/service/sesv2 v1.83.1
