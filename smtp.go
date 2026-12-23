@@ -3,12 +3,15 @@ package email
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"math"
 	"net"
 	"net/smtp"
 	"net/textproto"
+	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -31,12 +34,16 @@ const (
 	DefaultRateLimit = 10
 )
 
+// ErrTLSModeConflict is returned when both UseTLS and UseImplicitTLS are set.
+var ErrTLSModeConflict = errors.New("smtp: UseTLS and UseImplicitTLS are mutually exclusive")
+
 // SMTPConfig holds SMTP configuration
 type SMTPConfig struct {
 	// Host is the SMTP server hostname
 	Host string
 
-	// Port is the SMTP server port (typically 587 for TLS, 465 for SSL)
+	// Port is the SMTP server port (typically 587 with UseTLS, 465 with
+	// UseImplicitTLS)
 	Port int
 
 	// Username is the SMTP authentication username
@@ -50,6 +57,14 @@ type SMTPConfig struct {
 
 	// UseTLS enables STARTTLS encryption
 	UseTLS bool
+
+	// UseImplicitTLS starts TLS as soon as the connection opens, before any
+	// SMTP traffic (SMTPS, usually port 465). Use it for servers that do not
+	// offer STARTTLS. It cannot be combined with UseTLS.
+	UseImplicitTLS bool
+
+	// rootCAs overrides the system roots; only tests set it.
+	rootCAs *x509.CertPool
 
 	// Timeout is the connection timeout (default: 30s)
 	Timeout time.Duration
@@ -108,6 +123,9 @@ func (c SMTPConfig) Validate() error {
 	}
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("smtp: invalid port %d (must be 1-65535)", c.Port)
+	}
+	if c.UseTLS && c.UseImplicitTLS {
+		return ErrTLSModeConflict
 	}
 	if err := c.validateCredentials(); err != nil {
 		return err
@@ -374,21 +392,13 @@ func (s *SMTPSender) sendOnce(ctx context.Context, email *Email) error {
 	}
 
 	// Connect to SMTP server
-	addr := fmt.Sprintf("%s:%d", s.config.Host, s.config.Port)
-
 	s.logger.Debug("connecting to SMTP server",
 		"host", s.config.Host,
 		"port", s.config.Port,
-		"tls", s.config.UseTLS,
+		"tls", s.config.UseTLS || s.config.UseImplicitTLS,
 	)
 
-	// Setup authentication
-	var auth smtp.Auth
-	if s.config.Username != "" && s.config.Password != "" {
-		auth = smtp.PlainAuth("", s.config.Username, s.config.Password, s.config.Host)
-	}
-
-	return s.sendDirect(ctx, addr, auth, envFrom, envRecipients, message)
+	return s.sendDirect(ctx, envFrom, envRecipients, message)
 }
 
 // sendPooled sends an email using a pooled connection.
@@ -426,58 +436,96 @@ func (s *SMTPSender) sendOnConn(pc *pooledConn, from string, recipients []string
 	return nil
 }
 
-// sendDirect sends an email by dialing a new connection, optionally upgrading
-// to TLS, authenticating, and delivering the message.
-func (s *SMTPSender) sendDirect(ctx context.Context, addr string, auth smtp.Auth, from string, to []string, msg []byte) error {
-	dialer := &net.Dialer{
-		Timeout: s.config.Timeout,
-	}
-
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+// sendDirect sends an email over a new connection.
+func (s *SMTPSender) sendDirect(ctx context.Context, from string, to []string, msg []byte) error {
+	// The deadline set by dialSMTP stays on the connection for the whole
+	// exchange, so a slow server cannot hang Mail/Rcpt/Data/Quit.
+	_, client, err := dialSMTP(ctx, s.config, s.logger)
 	if err != nil {
-		return fmt.Errorf("dial: %w", err)
+		return err
 	}
-
-	// Bound the total time spent on subsequent SMTP commands so a slow or
-	// unresponsive server cannot hang Mail/Rcpt/Data/Quit indefinitely.
-	if deadlineErr := conn.SetDeadline(time.Now().Add(s.config.Timeout)); deadlineErr != nil {
-		conn.Close() //nolint:errcheck,gosec // best-effort cleanup
-		return fmt.Errorf("set deadline: %w", deadlineErr)
-	}
-
-	client, err := smtp.NewClient(conn, s.config.Host)
-	if err != nil {
-		conn.Close() //nolint:errcheck,gosec // best-effort cleanup
-		return fmt.Errorf("create client: %w", err)
-	}
-	// client.Close also closes the underlying conn, so a single defer
-	// suffices for all error paths. After a successful Quit the deferred
-	// Close is a harmless no-op.
+	// client.Close also closes the underlying conn. After a successful Quit the
+	// deferred Close is a harmless no-op.
 	defer client.Close() //nolint:errcheck // best-effort cleanup
-
-	if s.config.UseTLS {
-		tlsConfig := &tls.Config{
-			ServerName: s.config.Host,
-			MinVersion: tls.VersionTLS12,
-		}
-		if tlsErr := client.StartTLS(tlsConfig); tlsErr != nil {
-			return fmt.Errorf("start tls: %w", tlsErr)
-		}
-		s.logger.Debug("TLS connection established")
-	}
-
-	if auth != nil {
-		if authErr := client.Auth(auth); authErr != nil {
-			return fmt.Errorf("auth: %w", authErr)
-		}
-		s.logger.Debug("authentication successful")
-	}
 
 	if err := sendMailData(client, from, to, msg); err != nil {
 		return err
 	}
 
 	return client.Quit()
+}
+
+// dialSMTP connects to the configured server, secures the connection and
+// authenticates. config.Timeout bounds the connect and, as a deadline left on
+// the returned conn, everything that follows it.
+func dialSMTP(ctx context.Context, config SMTPConfig, logger Logger) (net.Conn, *smtp.Client, error) {
+	// Accept "[::1]" as well as "::1": JoinHostPort adds its own brackets.
+	if h := config.Host; strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		config.Host = h[1 : len(h)-1]
+	}
+
+	addr := net.JoinHostPort(config.Host, strconv.Itoa(config.Port))
+	dialer := &net.Dialer{Timeout: config.Timeout}
+
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("dial: %w", err)
+	}
+
+	if err := conn.SetDeadline(time.Now().Add(config.Timeout)); err != nil {
+		conn.Close() //nolint:errcheck,gosec // best-effort cleanup
+		return nil, nil, fmt.Errorf("set deadline: %w", err)
+	}
+
+	tlsConfig := &tls.Config{
+		ServerName: config.Host,
+		MinVersion: tls.VersionTLS12,
+		RootCAs:    config.rootCAs,
+	}
+
+	if config.UseImplicitTLS {
+		tlsConn := tls.Client(conn, tlsConfig)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			conn.Close() //nolint:errcheck,gosec // best-effort cleanup
+			return nil, nil, fmt.Errorf("tls handshake: %w", err)
+		}
+		// smtp.NewClient sees a *tls.Conn and so permits PLAIN auth.
+		conn = tlsConn
+	}
+
+	client, err := smtp.NewClient(conn, config.Host)
+	if err != nil {
+		conn.Close() //nolint:errcheck,gosec // best-effort cleanup
+		return nil, nil, fmt.Errorf("create client: %w", err)
+	}
+
+	if err := secureAndAuth(client, config, tlsConfig, logger); err != nil {
+		client.Close() //nolint:errcheck,gosec // best-effort cleanup
+		return nil, nil, err
+	}
+
+	return conn, client, nil
+}
+
+// secureAndAuth upgrades the connection with STARTTLS when asked to, then
+// authenticates if credentials are configured.
+func secureAndAuth(client *smtp.Client, config SMTPConfig, tlsConfig *tls.Config, logger Logger) error {
+	if config.UseTLS {
+		if err := client.StartTLS(tlsConfig); err != nil {
+			return fmt.Errorf("start tls: %w", err)
+		}
+		logger.Debug("TLS connection established")
+	}
+
+	if config.Username != "" && config.Password != "" {
+		auth := smtp.PlainAuth("", config.Username, config.Password, config.Host)
+		if err := client.Auth(auth); err != nil {
+			return fmt.Errorf("auth: %w", err)
+		}
+		logger.Debug("authentication successful")
+	}
+
+	return nil
 }
 
 // sendMailData sends MAIL FROM, RCPT TO, and DATA commands on an SMTP client.

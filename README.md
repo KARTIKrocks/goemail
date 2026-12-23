@@ -56,7 +56,7 @@ production-safe by default.
 
 ## ✨ Features
 
-- 📤 **SMTP Support** - TLS/STARTTLS, authentication
+- 📤 **SMTP Support** - STARTTLS or implicit TLS (port 465), authentication
 - 📝 **Templating** - Go templates for HTML and plain text emails
 - 📎 **Attachments** - Send files with proper MIME encoding
 - 🔄 **Retry Logic** - Exponential backoff with configurable attempts
