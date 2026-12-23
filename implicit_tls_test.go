@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"math/big"
 	"net"
 	"strconv"
@@ -181,7 +182,7 @@ func TestSMTPSender_SilentServerTimesOut(t *testing.T) {
 
 func TestSMTPConfig_BothTLSModes(t *testing.T) {
 	cfg := SMTPConfig{Host: "h", Port: 465, UseTLS: true, UseImplicitTLS: true}
-	if err := cfg.Validate(); err == nil {
-		t.Error("expected an error for UseTLS together with UseImplicitTLS")
+	if _, err := NewSMTPSender(cfg); !errors.Is(err, ErrTLSModeConflict) {
+		t.Errorf("error = %v, want ErrTLSModeConflict", err)
 	}
 }

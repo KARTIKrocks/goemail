@@ -34,6 +34,9 @@ const (
 	DefaultRateLimit = 10
 )
 
+// ErrTLSModeConflict is returned when both UseTLS and UseImplicitTLS are set.
+var ErrTLSModeConflict = errors.New("smtp: UseTLS and UseImplicitTLS are mutually exclusive")
+
 // SMTPConfig holds SMTP configuration
 type SMTPConfig struct {
 	// Host is the SMTP server hostname
@@ -122,7 +125,7 @@ func (c SMTPConfig) Validate() error {
 		return fmt.Errorf("smtp: invalid port %d (must be 1-65535)", c.Port)
 	}
 	if c.UseTLS && c.UseImplicitTLS {
-		return errors.New("smtp: UseTLS and UseImplicitTLS are mutually exclusive")
+		return ErrTLSModeConflict
 	}
 	if err := c.validateCredentials(); err != nil {
 		return err

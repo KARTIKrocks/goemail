@@ -65,7 +65,7 @@ email.SMTPConfig{
     Port:           465,
     Username:       "api_token",
     Password:       os.Getenv("CLOUDFLARE_API_TOKEN"),
-    UseImplicitTLS: true,
+    UseImplicitTLS: true, // 0.5+
 }
 ```
 

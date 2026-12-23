@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `SMTPConfig.UseImplicitTLS` starts TLS as soon as the connection opens (SMTPS, usually port 465), for servers that don't offer STARTTLS, such as Cloudflare Email Service. It works with and without connection pooling, verifies the server certificate and requires TLS 1.2 or later. It can't be combined with `UseTLS`
+- `SMTPConfig.UseImplicitTLS` starts TLS as soon as the connection opens (SMTPS, usually port 465), for servers that don't offer STARTTLS, such as Cloudflare Email Service. It works with and without connection pooling, verifies the server certificate and requires TLS 1.2 or later. It can't be combined with `UseTLS`; doing so returns `ErrTLSModeConflict`
 
 ### Fixed
 
