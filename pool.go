@@ -2,7 +2,6 @@ package email
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -111,42 +110,15 @@ func newSMTPPool(config SMTPConfig, logger Logger) *smtpPool {
 
 // dial creates a new SMTP connection (TCP + optional TLS + optional AUTH).
 func (p *smtpPool) dial(ctx context.Context) (*pooledConn, error) {
-	addr := fmt.Sprintf("%s:%d", p.config.Host, p.config.Port)
-
-	dialer := &net.Dialer{
-		Timeout: p.config.Timeout,
-	}
-
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, client, err := dialSMTP(ctx, p.config, p.logger)
 	if err != nil {
-		return nil, fmt.Errorf("dial: %w", err)
+		return nil, err
 	}
-
-	client, err := smtp.NewClient(conn, p.config.Host)
-	if err != nil {
-		conn.Close() //nolint:errcheck,gosec // best-effort cleanup
-		return nil, fmt.Errorf("create client: %w", err)
-	}
-
-	if p.config.UseTLS {
-		tlsConfig := &tls.Config{
-			ServerName: p.config.Host,
-			MinVersion: tls.VersionTLS12,
-		}
-		if tlsErr := client.StartTLS(tlsConfig); tlsErr != nil {
-			client.Close() //nolint:errcheck,gosec // best-effort cleanup
-			conn.Close()   //nolint:errcheck,gosec // best-effort cleanup
-			return nil, fmt.Errorf("start tls: %w", tlsErr)
-		}
-	}
-
-	if p.config.Username != "" && p.config.Password != "" {
-		auth := smtp.PlainAuth("", p.config.Username, p.config.Password, p.config.Host)
-		if authErr := client.Auth(auth); authErr != nil {
-			client.Close() //nolint:errcheck,gosec // best-effort cleanup
-			conn.Close()   //nolint:errcheck,gosec // best-effort cleanup
-			return nil, fmt.Errorf("auth: %w", authErr)
-		}
+	// Clear the dial deadline so the connection can sit idle; sendOnConn sets
+	// its own for each message.
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		client.Close() //nolint:errcheck,gosec // best-effort cleanup
+		return nil, fmt.Errorf("clear deadline: %w", err)
 	}
 
 	now := time.Now()

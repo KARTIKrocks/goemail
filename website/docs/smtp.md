@@ -25,7 +25,8 @@ type SMTPConfig struct {
     From     string // Default sender for Mailer.Send
 
     // TLS
-    UseTLS bool // STARTTLS upgrade after EHLO
+    UseTLS         bool // STARTTLS upgrade after EHLO
+    UseImplicitTLS bool // TLS from the first byte (port 465) // 0.5+
 
     // Reliability
     Timeout      time.Duration // 30s
@@ -45,6 +46,26 @@ type SMTPConfig struct {
     // Optional integrations
     Logger Logger
     DKIM   *DKIMConfig
+}
+```
+
+## Choosing a TLS mode
+
+_Added in 0.5._ Servers secure SMTP in one of two ways. Set the field that
+matches your port; setting both is a configuration error.
+
+| Port | Mode                                         | Field            |
+| ---- | -------------------------------------------- | ---------------- |
+| 587  | STARTTLS: connect in plaintext, then upgrade | `UseTLS`         |
+| 465  | Implicit TLS: encrypted from the start       | `UseImplicitTLS` |
+
+```go
+email.SMTPConfig{
+    Host:           "smtp.mx.cloudflare.net", // Cloudflare Email Service
+    Port:           465,
+    Username:       "api_token",
+    Password:       os.Getenv("CLOUDFLARE_API_TOKEN"),
+    UseImplicitTLS: true,
 }
 ```
 

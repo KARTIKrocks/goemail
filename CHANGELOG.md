@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
+### Added
+
+- `SMTPConfig.UseImplicitTLS` starts TLS as soon as the connection opens (SMTPS, usually port 465), for servers that don't offer STARTTLS, such as Cloudflare Email Service. It works with and without connection pooling, verifies the server certificate and requires TLS 1.2 or later. It can't be combined with `UseTLS`
+
+### Fixed
+
+- Pooled connections now apply `Timeout` while connecting. A server that accepted the connection but never sent its greeting, as a TLS-only port does to a plaintext client, hung `Send` indefinitely
+
+### Changed
+
+- `providers/ses`: updated AWS SDK dependencies (`aws-sdk-go-v2` v1.47.5 → v1.51.1, `config` v1.33.13 → v1.34.2, `service/sesv2` v1.79.5 → v1.83.1)
+- `providers/otelmail`: updated OpenTelemetry v1.47.0 → v1.48.0
+
 ## [0.4.1] - 2026-11-06
 
 ### Fixed
