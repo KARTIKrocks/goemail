@@ -11,6 +11,7 @@ import (
 	"net/smtp"
 	"net/textproto"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -455,6 +456,11 @@ func (s *SMTPSender) sendDirect(ctx context.Context, from string, to []string, m
 // authenticates. config.Timeout bounds the connect and, as a deadline left on
 // the returned conn, everything that follows it.
 func dialSMTP(ctx context.Context, config SMTPConfig, logger Logger) (net.Conn, *smtp.Client, error) {
+	// Accept "[::1]" as well as "::1": JoinHostPort adds its own brackets.
+	if h := config.Host; strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		config.Host = h[1 : len(h)-1]
+	}
+
 	addr := net.JoinHostPort(config.Host, strconv.Itoa(config.Port))
 	dialer := &net.Dialer{Timeout: config.Timeout}
 

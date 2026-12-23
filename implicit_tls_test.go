@@ -17,8 +17,8 @@ import (
 )
 
 // newTLSFakeSMTPServer is newFakeSMTPServer behind implicit TLS, with a
-// self-signed certificate for 127.0.0.1 that the returned pool trusts.
-func newTLSFakeSMTPServer(t *testing.T) (*fakeSMTPServer, *x509.CertPool) {
+// self-signed certificate for loopback that the returned pool trusts.
+func newTLSFakeSMTPServer(t *testing.T, listenAddr string) (*fakeSMTPServer, *x509.CertPool) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -29,7 +29,7 @@ func newTLSFakeSMTPServer(t *testing.T) (*fakeSMTPServer, *x509.CertPool) {
 		Subject:               pkix.Name{CommonName: "fake smtp"},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(time.Hour),
-		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
+		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1"), net.IPv6loopback},
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
@@ -46,7 +46,7 @@ func newTLSFakeSMTPServer(t *testing.T) (*fakeSMTPServer, *x509.CertPool) {
 	roots := x509.NewCertPool()
 	roots.AddCert(cert)
 
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+	ln, err := tls.Listen("tcp", listenAddr, &tls.Config{
 		MinVersion:   tls.VersionTLS12,
 		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
 	})
@@ -82,7 +82,7 @@ func testMessage() *Email {
 func TestSMTPSender_ImplicitTLS(t *testing.T) {
 	for name, poolSize := range map[string]int{"direct": 0, "pooled": 1} {
 		t.Run(name, func(t *testing.T) {
-			server, roots := newTLSFakeSMTPServer(t)
+			server, roots := newTLSFakeSMTPServer(t, "127.0.0.1:0")
 			cfg := smtpConfigFor(t, server.addr)
 			cfg.UseImplicitTLS, cfg.PoolSize, cfg.rootCAs = true, poolSize, roots
 
@@ -104,8 +104,39 @@ func TestSMTPSender_ImplicitTLS(t *testing.T) {
 	}
 }
 
+// An IPv6 Host works with and without brackets, including for certificate
+// verification.
+func TestSMTPSender_IPv6Host(t *testing.T) {
+	ln, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	ln.Close()
+
+	for _, host := range []string{"::1", "[::1]"} {
+		for name, poolSize := range map[string]int{"direct": 0, "pooled": 1} {
+			t.Run(host+"/"+name, func(t *testing.T) {
+				server, roots := newTLSFakeSMTPServer(t, "[::1]:0")
+				cfg := smtpConfigFor(t, server.addr)
+				cfg.Host = host
+				cfg.UseImplicitTLS, cfg.PoolSize, cfg.rootCAs = true, poolSize, roots
+
+				sender, err := NewSMTPSender(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer sender.Close()
+
+				if err := sender.Send(context.Background(), testMessage()); err != nil {
+					t.Fatalf("Send: %v", err)
+				}
+			})
+		}
+	}
+}
+
 func TestSMTPSender_ImplicitTLSVerifiesCertificate(t *testing.T) {
-	server, _ := newTLSFakeSMTPServer(t)
+	server, _ := newTLSFakeSMTPServer(t, "127.0.0.1:0")
 	cfg := smtpConfigFor(t, server.addr)
 	cfg.UseImplicitTLS = true
 
@@ -124,7 +155,7 @@ func TestSMTPSender_ImplicitTLSVerifiesCertificate(t *testing.T) {
 func TestSMTPSender_SilentServerTimesOut(t *testing.T) {
 	for name, poolSize := range map[string]int{"direct": 0, "pooled": 1} {
 		t.Run(name, func(t *testing.T) {
-			server, _ := newTLSFakeSMTPServer(t)
+			server, _ := newTLSFakeSMTPServer(t, "127.0.0.1:0")
 			cfg := smtpConfigFor(t, server.addr)
 			cfg.Timeout, cfg.PoolSize = 200*time.Millisecond, poolSize
 

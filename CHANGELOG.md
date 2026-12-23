@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Pooled connections now apply `Timeout` while connecting. A server that accepted the connection but never sent its greeting, as a TLS-only port does to a plaintext client, hung `Send` indefinitely
+- `SMTPConfig.Host` now accepts a bare IPv6 address such as `::1`. Previously only the bracketed form `[::1]` worked
 
 ### Changed
 
